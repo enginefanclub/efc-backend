@@ -1,3 +1,5 @@
+require('dotenv').config()
+
 const http = require("http")
 const express = require('express')
 
@@ -9,6 +11,10 @@ const crypto = require('crypto')
 const Database = require('better-sqlite3');
 
 const bcrypt = require('bcrypt')
+
+const fs = require("fs")
+
+let treeSubmissionWebhook = process.env.WEBHOOK
 
 let db = new Database(require("path").resolve("./data/database.sqlite"), {
     verbose: console.log
@@ -44,10 +50,13 @@ CREATE TABLE "users" (
 );
 */
 
+let articles = []
+let reactions = {}
 let critters = {};
 let badges = {};
 let icons = {};
 let trophies = {};
+let banners = {};
 let seasonal = [];
 
 const validator = require('express-validator');
@@ -76,7 +85,7 @@ function validateUsername(username) {
 
 function verifyToken(token) {
     return new Promise((resolve, reject) => {
-        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies FROM users WHERE token = ?').get(token);
+        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles FROM users WHERE token = ?').get(token);
         if (!userData) return reject("Invalid token");
         resolve(userData);
     })
@@ -265,6 +274,26 @@ app.post("/settings/colour", validator.body('colour').notEmpty().isString(), asy
     db.prepare('UPDATE users SET badgeColor = ? WHERE user_id = ?').run(colour, req.user.user_id);
     res.sendStatus(200);
 })
+app.post("/settings/banner", validator.body('banner').notEmpty().isString(), async (req, res) => {
+    if (!req.user) return res.sendStatus(401);
+    const result = validator.validationResult(req);
+    if (!result.isEmpty()) return res.status(400).json({ errors: result.array() })
+    const { banner } = req.body;
+    let realBanner = banners[banner];
+    if (realBanner) {
+        let banners = [];
+        try {
+            banners = JSON.parse(req.user.banners);
+        } catch (_) { }
+        if (!realBanner.default && !banners.includes(banner)) {
+            return res.status(400).send("YOU THINK YOU HAVE THE RIGHT TO USE SUCH GLORY AS THIS!?!?! KNOW YOUR PLACE PEASANT!!!")
+        }
+        db.prepare('UPDATE users SET banner_selected = ? WHERE user_id = ?').run(banner, req.user.user_id);
+        res.sendStatus(200);
+    } else {
+        res.status(400).send("i am a fat CAR!")
+    }
+})
 
 app.get("/myself", (req, res) => {
     if (!req.user) return res.sendStatus(401);
@@ -272,7 +301,7 @@ app.get("/myself", (req, res) => {
 })
 
 app.get("/users/:username", (req, res) => {
-    const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected, candies FROM users WHERE username = ?').get(req.params.username);
+    const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected, candies, baubles FROM users WHERE username = ?').get(req.params.username);
     if (!userData) return res.sendStatus(404);
     return res.json(userData)
 })
@@ -458,6 +487,58 @@ app.get("/getpolls", (req, res) => {
     } catch (e) {
         return res.status(400).send(`somehow something went wrong when grabbing polls`)
     }
+})
+
+app.post("/articles/reactions/:id", (req, res) => { // CHECK FOR OUTSIDE OF NEWS.JSON LATER
+    if (!req.user) return res.sendStatus(401);
+    let getId = req.params.id
+
+    try {
+        if (!getId) return res.status(400).send("provided an id");
+
+        let getArticleReactions = db.prepare(`SELECT * FROM article_reactions WHERE article_id = ?`).get(getId)
+
+        if (!getArticleReactions) {
+            console.log(`doesnt exist`)
+            db.prepare(`INSERT INTO article_reactions (article_id) VALUES (?)`).run(getId)
+            getArticleReactions = db.prepare(`SELECT * FROM article_reactions WHERE article_id = ?`).get(getId)
+        }
+
+        if (!req.body.reaction) return res.status(400).send(`provide a reaction`);
+        if (!(req.body.reaction in reactions)) return res.status(400).send(`provide a valid reaction`); // possible xss check
+
+        let parseReactions = JSON.parse(getArticleReactions.reactions)
+
+        Object.keys(parseReactions).map(key => {
+            //console.log(key)
+            let reactionArray = parseReactions[key]
+            if (reactionArray.indexOf(req.user.user_id) >= 0) {
+                parseReactions[key].splice(reactionArray.indexOf(req.user.user_id), 1)
+            } else {
+                return
+            }
+        })
+
+        if (req.body.reaction in parseReactions) {
+            parseReactions[req.body.reaction].push(req.user.user_id)
+        } else {
+            parseReactions[req.body.reaction] = [req.user.user_id]
+        }
+
+        db.prepare(`UPDATE article_reactions SET reactions = ? WHERE article_id = ?`).run(JSON.stringify(parseReactions), getId)
+
+        return res.status(200).send("success")
+
+    } catch (e) {
+        console.log(e)
+        res.status(500).send(`something went wrong when adding a reaction`)
+    }
+})
+app.get("/articles/reactions/:id", (req, res) => {
+    let getId = req.params.id
+    if (!getId) return res.status(400).send("provided an id");
+
+    return res.json(db.prepare(`SELECT * FROM article_reactions WHERE article_id = ?`).get(getId))
 })
 
 const keyMap = new Map();
@@ -770,16 +851,74 @@ app.get("/users", (req, res) => {
     return res.json({ users: db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected FROM users ORDER BY joined DESC LIMIT 20 OFFSET ?').all((20 * page)), count: db.prepare('SELECT count(*) FROM users').pluck().get() })
 })
 app.get("/leaderboard", (req, res) => {
-    //leaderboard?by=candies
     let by = req.query.by || ""
     if (!["candies"].includes(by)) return res.status(400).send(`no query found or not allowed`);
     try {
-        return res.json({ list: db.prepare(`SELECT user_id, username, icon, candies FROM users ORDER BY ? DESC LIMIT 10`).all(by) })
+        return res.json({ list: db.prepare(`SELECT user_id, username, icon, candies FROM users ORDER BY candies DESC LIMIT 10`).all(by) })
     } catch (e) {
         return res.status(400).send(e)
     }
 })
 // announcement?
+
+//CHRISTMAS
+app.post("/xmas/getimage", (req, res) => {
+    if (!req.user) return res.sendStatus(401);
+    return res.status(403).send(`Cannot submit your christmas tree yet, wait until the time is right!`)
+    const data = req.body.data
+    //const contentType = req.headers['content-type'];
+    const mimeType = "png"
+
+    try {
+        fs.readFile(`treesub/tree${req.user.user_id}.png`, (e) => {
+            if (e) {
+                fs.writeFile(`treesub/tree${req.user.user_id}.${mimeType}`, data.split(",")[1], { encoding: "base64" }, (err) => {
+                    if (err) {
+                        console.error('Error saving image:', err);
+                        res.statusCode = 500;
+                        res.end('Internal Server Error');
+                    } else {
+
+                        if (send_tree_sub({ user: `**${req.user.username} (ID: ${req.user.user_id})**`, userid: req.user.user_id })) {
+                            console.log('Image saved successfully');
+                            res.statusCode = 200;
+                            res.end('Image saved successfully');
+                        }
+                    }
+                })
+            } else {
+                res.status(500).send("you have already submitted an image stop being greedy")
+            }
+        })
+    } catch (e) {
+        console.log(e)
+        res.status(500).send(`Something went wrong behind the scenes...`)
+    }
+})
+
+async function send_tree_sub(param) {
+    try {
+        const form = new FormData();
+        form.append(
+            'payload_json',
+            JSON.stringify({
+                content: `Submitted by ${param.user}`,
+                username: 'Christmas Tree Submission',
+            }),
+        );
+        const buffer = fs.readFileSync(`treesub/tree${param.userid}.png`);
+        form.append('file', new Blob([buffer], { type: "image/png" }), "save_img.png")
+        const res = await fetch(treeSubmissionWebhook, {
+            method: 'POST',
+            body: form,
+        });
+        console.log(res.status);
+        return true;
+    } catch (error) {
+        console.error(error)
+        return false
+    }
+}
 
 
 // verify stuff
@@ -890,19 +1029,30 @@ app.all('/', (_, res) => {
     res.redirect("https://engine.nefarkitti.dev");
 })
 
+let TESTING = false
+
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
     try {
-        critters = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/critters.json")).json();
-        badges = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/badges.json")).json();
-        icons = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/icons.json")).json();
-        trophies = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/trophies.json")).json();
-        seasonal = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/seasonal/halloween_rewards.json")).json();
-        /*critters = await (await fetch("http://localhost:5500/assets/jsons/critters.json")).json();
-        badges = await (await fetch("http://localhost:5500/assets/jsons/profile/badges.json")).json();
-        icons = await (await fetch("http://localhost:5500/assets/jsons/profile/icons.json")).json();
-        trophies = await (await fetch("http://localhost:5500/assets/jsons/profile/trophies.json")).json();
-        seasonal = await (await fetch("http://localhost:5500/assets/jsons/seasonal/halloween_rewards.json")).json();*/
+        if (TESTING) {
+            reactions = await (await fetch("http://localhost:5500/assets/jsons/reactions.json")).json();
+            articles = await (await fetch("http://localhost:5500/assets/jsons/news.json")).json();
+            banners = await (await fetch("http://localhost:5500/assets/jsons/profile/banners.json")).json();
+            critters = await (await fetch("http://localhost:5500/assets/jsons/critters.json")).json();
+            badges = await (await fetch("http://localhost:5500/assets/jsons/profile/badges.json")).json();
+            icons = await (await fetch("http://localhost:5500/assets/jsons/profile/icons.json")).json();
+            trophies = await (await fetch("http://localhost:5500/assets/jsons/profile/trophies.json")).json();
+            seasonal = await (await fetch("http://localhost:5500/assets/jsons/seasonal/halloween_rewards.json")).json();
+        } else {
+            reactions = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/reactions.json")).json();
+            articles = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/news.json")).json();
+            banners = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/banners.json")).json();
+            critters = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/critters.json")).json();
+            badges = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/badges.json")).json();
+            icons = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/icons.json")).json();
+            trophies = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/trophies.json")).json();
+            seasonal = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/seasonal/halloween_rewards.json")).json();
+        }
     } catch (e) {
         console.log("Couldn't get some URLS!");
         console.error(e)
