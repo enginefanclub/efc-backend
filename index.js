@@ -861,7 +861,63 @@ app.get("/leaderboard", (req, res) => {
 })
 // announcement?
 
+app.get("/servertime", (req, res) => {
+    return res.json(Date.now())
+})
+
 //CHRISTMAS
+app.get("/xmas/calendar", (req, res) => {
+    if (!req.user) return res.sendStatus(401);
+    let getCurrentDate = new Date(Date.now())
+    //getCurrentDate.getUTCMonth()+1 == 12 && getCurrentDate.getUTCDate() <= 25
+    let obtainedRewards = []
+    let obtainedBaubles = req.user.baubles
+    if (getCurrentDate.getUTCMonth() + 1 == 12 && getCurrentDate.getUTCDate() <= 25) {
+        const userData = req.user
+        let adventReward = seasonal[getCurrentDate.getUTCDate() - 1]
+        if (!adventReward) return res.status(500).send(`adventreward not valid idiot`);
+
+        let reqUserData = {
+            icon: [],
+            critter: [],
+            banner: [],
+        }
+        try {
+            reqUserData.icon = JSON.parse(userData.exclusive_icons);
+            reqUserData.critter = JSON.parse(userData.critters);
+            reqUserData.banner = JSON.parse(userData.banners)
+        } catch (e) {
+            return res.status(500).send("please contact firee because the json didnt parse right")
+            // if json is corrupted
+        }
+
+        if (!reqUserData[adventReward[0].type].includes(adventReward[0].id)) {
+            obtainedRewards.push(adventReward)
+            obtainedBaubles += adventReward[1]
+            try {
+                reqUserData[adventReward[0].type].push(adventReward[0].id)
+
+                db.prepare('UPDATE users SET exclusive_icons = ?, critters = ?, banners = ?, baubles = ? WHERE user_id = ?').run(
+                    JSON.stringify(reqUserData.icon),
+                    JSON.stringify(reqUserData.critter),
+                    JSON.stringify(reqUserData.banner),
+                    userData.baubles + adventReward[1],
+                    userData.user_id
+                );
+            } catch (e) {
+                return res.status(500).send(`database error`)
+            }
+        }
+
+        return res.status(200).json({
+            obtained: obtainedRewards,
+            inventory: reqUserData,
+            currentBaubles: obtainedBaubles
+        })
+    } else {
+        return res.status(403).send(`It is not advent calendar time! What are you doing!?`)
+    }
+})
 app.post("/xmas/getimage", (req, res) => {
     if (!req.user) return res.sendStatus(401);
     return res.status(403).send(`Cannot submit your christmas tree yet, wait until the time is right!`)
@@ -1034,27 +1090,25 @@ let TESTING = false
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
     try {
+        let APIURL = ``
         if (TESTING) {
-            reactions = await (await fetch("http://localhost:5500/assets/jsons/reactions.json")).json();
-            articles = await (await fetch("http://localhost:5500/assets/jsons/news.json")).json();
-            banners = await (await fetch("http://localhost:5500/assets/jsons/profile/banners.json")).json();
-            critters = await (await fetch("http://localhost:5500/assets/jsons/critters.json")).json();
-            badges = await (await fetch("http://localhost:5500/assets/jsons/profile/badges.json")).json();
-            icons = await (await fetch("http://localhost:5500/assets/jsons/profile/icons.json")).json();
-            trophies = await (await fetch("http://localhost:5500/assets/jsons/profile/trophies.json")).json();
-            seasonal = await (await fetch("http://localhost:5500/assets/jsons/seasonal/halloween_rewards.json")).json();
+            APIURL = `http://localhost:5500/`
         } else {
-            reactions = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/reactions.json")).json();
-            articles = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/news.json")).json();
-            banners = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/banners.json")).json();
-            critters = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/critters.json")).json();
-            badges = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/badges.json")).json();
-            icons = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/icons.json")).json();
-            trophies = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/profile/trophies.json")).json();
-            seasonal = await (await fetch("https://efc.nefarkitti.dev/assets/jsons/seasonal/halloween_rewards.json")).json();
+            APIURL = `https://efc.nefarkitti.dev/`
         }
+        reactions = await (await fetch(`${APIURL}assets/jsons/reactions.json`)).json();
+        articles = await (await fetch(`${APIURL}assets/jsons/news.json`)).json();
+        banners = await (await fetch(`${APIURL}assets/jsons/profile/banners.json`)).json();
+        critters = await (await fetch(`${APIURL}assets/jsons/critters.json`)).json();
+        badges = await (await fetch(`${APIURL}assets/jsons/profile/badges.json`)).json();
+        icons = await (await fetch(`${APIURL}assets/jsons/profile/icons.json`)).json();
+        trophies = await (await fetch(`${APIURL}assets/jsons/profile/trophies.json`)).json();
+        seasonal = await (await fetch(`${APIURL}assets/jsons/seasonal/advent_calendar.json`)).json();
     } catch (e) {
         console.log("Couldn't get some URLS!");
         console.error(e)
+        if (TESTING) {
+            console.log(`Please enable the 5500 live server first before starting the backend`)
+        }
     }
 });
