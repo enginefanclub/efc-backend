@@ -920,15 +920,15 @@ app.get("/xmas/calendar", (req, res) => {
 })
 app.post("/xmas/getimage", (req, res) => {
     if (!req.user) return res.sendStatus(401);
-    return res.status(403).send(`Cannot submit your christmas tree yet, wait until the time is right!`)
+    if (!isAuthorised(req.user))return res.status(403).send(`Cannot submit your christmas tree yet, wait until the time is right!`)
     const data = req.body.data
     //const contentType = req.headers['content-type'];
     const mimeType = "png"
 
     try {
-        fs.readFile(`treesub/tree${req.user.user_id}.png`, (e) => {
+        fs.readFile(`treesub/TESTING-tree${req.user.user_id}.png`, (e) => {
             if (e) {
-                fs.writeFile(`treesub/tree${req.user.user_id}.${mimeType}`, data.split(",")[1], { encoding: "base64" }, (err) => {
+                fs.writeFile(`treesub/TESTING-tree${req.user.user_id}.${mimeType}`, data.split(",")[1], { encoding: "base64" }, (err) => {
                     if (err) {
                         console.error('Error saving image:', err);
                         res.statusCode = 500;
@@ -962,7 +962,7 @@ async function send_tree_sub(param) {
                 username: 'Christmas Tree Submission',
             }),
         );
-        const buffer = fs.readFileSync(`treesub/tree${param.userid}.png`);
+        const buffer = fs.readFileSync(`treesub/TESTING-tree${param.userid}.png`);
         form.append('file', new Blob([buffer], { type: "image/png" }), "save_img.png")
         const res = await fetch(treeSubmissionWebhook, {
             method: 'POST',
