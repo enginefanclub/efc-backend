@@ -1,5 +1,7 @@
 require('dotenv').config()
 
+const { createCanvas, loadImage } = require('canvas')
+
 const http = require("http")
 const express = require('express')
 
@@ -58,6 +60,9 @@ let icons = {};
 let trophies = {};
 let banners = {};
 let seasonal = [];
+let XMAS_DECO = []
+
+let APIURL = ``
 
 const validator = require('express-validator');
 const { json } = require("body-parser");
@@ -301,7 +306,7 @@ app.get("/myself", (req, res) => {
 })
 
 app.get("/users/:username", (req, res) => {
-    const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected, candies, baubles FROM users WHERE username = ?').get(req.params.username);
+    const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected, candies, baubles, banner_selected FROM users WHERE username = ?').get(req.params.username);
     if (!userData) return res.sendStatus(404);
     return res.json(userData)
 })
@@ -918,37 +923,176 @@ app.get("/xmas/calendar", (req, res) => {
         return res.status(403).send(`It is not advent calendar time! What are you doing!?`)
     }
 })
-app.post("/xmas/getimage", (req, res) => {
+function getRandomInt(max) {
+    return Math.floor(Math.random() * max);
+}
+function getTreeIdentifier() {
+    let abc = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
+    let randint = getRandomInt(abc.length - 1)
+    if (randint <= 0) randint = 0;
+    if (randint >= abc.length - 1) randint = abc.length - 1;
+
+    return `${Date.now()}${abc[randint]}`
+}
+app.get("/xmas/decoration", (req, res) => {
     if (!req.user) return res.sendStatus(401);
-    if (!isAuthorised(req.user))return res.status(403).send(`Cannot submit your christmas tree yet, wait until the time is right!`)
-    const data = req.body.data
-    //const contentType = req.headers['content-type'];
-    const mimeType = "png"
+    const userData = req.user
+
+    let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
+    if (getTree) {
+        return res.json(getTree)
+    } else {
+        return res.sendStatus(204)
+    }
+})
+app.post("/xmas/decoration/add/:id", (req, res) => {
+    if (!req.user) return res.sendStatus(401);
+    const userData = req.user
+    if (!req.params.id) return res.status(400).send(`send a decoration id`);
+    if (!XMAS_DECO.includes(req.params.id)) return res.status(400).send("invalid id");
 
     try {
-        fs.readFile(`treesub/TESTING-tree${req.user.user_id}.png`, (e) => {
-            if (e) {
-                fs.writeFile(`treesub/TESTING-tree${req.user.user_id}.${mimeType}`, data.split(",")[1], { encoding: "base64" }, (err) => {
-                    if (err) {
-                        console.error('Error saving image:', err);
-                        res.statusCode = 500;
-                        res.end('Internal Server Error');
-                    } else {
 
-                        if (send_tree_sub({ user: `**${req.user.username} (ID: ${req.user.user_id})**`, userid: req.user.user_id })) {
-                            console.log('Image saved successfully');
-                            res.statusCode = 200;
-                            res.end('Image saved successfully');
-                        }
-                    }
-                })
-            } else {
-                res.status(500).send("you have already submitted an image stop being greedy")
+        let reqTreeData = []
+
+        let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
+
+        if (!getTree) {
+            db.prepare(`INSERT INTO xmas_trees (author_id) VALUES (?)`).run(userData.user_id)
+            getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
+            reqTreeData = []
+        } else {
+            try {
+                reqTreeData = JSON.parse(getTree.decorations)
+            } catch (e) {
+                return res.status(500).send(`error parsing tree JSON`)
             }
+        }
+
+        reqTreeData.push({
+            decoration: req.params.id,
+            identifier: getTreeIdentifier(),
+            position: { x: 0, y: 0 },
         })
+
+        db.prepare('UPDATE xmas_trees SET decorations = ? WHERE author_id = ?').run(JSON.stringify(reqTreeData), userData.user_id);
+
+        return res.status(200).send(reqTreeData[reqTreeData.length - 1])
     } catch (e) {
         console.log(e)
-        res.status(500).send(`Something went wrong behind the scenes...`)
+        return res.sendStatus(500);
+    }
+    return res.status(500).send(`something went seriously wrong if it ended here`);
+})
+app.post("/xmas/decoration/del/:identifier", (req, res) => {
+    if (!req.user) return res.sendStatus(401);
+    const userData = req.user
+    if (!req.params.identifier) return res.status(400).send(`send a decoration identifier`);
+
+    try {
+        let reqTreeData = []
+        let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
+        if (!getTree) return res.sendStatus(404);
+        reqTreeData = JSON.parse(getTree.decorations)
+
+        let findDecoration
+        for (let i = 0; i < reqTreeData.length; i++) {
+            const dec = reqTreeData[i];
+            if (dec.identifier == req.params.identifier) {
+                findDecoration = dec
+                break
+            }
+        }
+        if (findDecoration) {
+            console.log(`DELETING `, findDecoration)
+            reqTreeData.splice(reqTreeData.indexOf(findDecoration), 1)
+            db.prepare('UPDATE xmas_trees SET decorations = ? WHERE author_id = ?').run(JSON.stringify(reqTreeData), userData.user_id);
+            return res.sendStatus(200);
+        } else {
+            return res.sendStatus(400);
+        }
+
+    } catch (e) {
+        console.log(e)
+        return res.sendStatus(500)
+    }
+})
+let treeSavingCD = []
+app.post("/xmas/decoration/save", (req, res) => {
+    if (!req.user) return res.sendStatus(401);
+    const userData = req.user
+    if (!req.body.deco) return res.status(400).send(`no deco to work with`)
+    if (treeSavingCD.includes(userData.user_id)) return res.status(429).send(`please wait before saving again`);
+    try {
+        let reqTreeData = []
+        let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
+        if (!getTree) return res.sendStatus(404);
+        reqTreeData = JSON.parse(getTree.decorations)
+
+        for (let i = 0; i < req.body.deco.length; i++) {
+            const decoration = req.body.deco[i];
+            if (XMAS_DECO.includes(decoration.id)) {
+                let findDecoration
+                for (let i = 0; i < reqTreeData.length; i++) {
+                    const dec = reqTreeData[i];
+                    if (dec.identifier == decoration.identifier) {
+                        findDecoration = dec
+                        break
+                    }
+                }
+                if (findDecoration) {
+                    findDecoration.position = decoration.position
+                } else {
+                    reqTreeData.push({
+                        decoration: decoration.id,
+                        identifier: decoration.identifier,
+                        position: decoration.position,
+                    })
+                }
+            }
+        }
+        db.prepare('UPDATE xmas_trees SET decorations = ? WHERE author_id = ?').run(JSON.stringify(reqTreeData), userData.user_id);
+        treeSavingCD.push(userData.user_id)
+        setTimeout(() => {
+            try {
+                treeSavingCD.splice(treeSavingCD.indexOf(userData.user_id), 1)
+            } catch (error) {
+                console.log(e)
+                console.log(`something went wrong when removing someone off the save cd`)
+            }
+        }, 1500);
+        return res.sendStatus(200)
+    } catch (e) {
+        console.log(e)
+        return res.status(500).send(`error when saving data`)
+    }
+})
+app.post("/xmas/tree/submit", (req, res) => {
+    //WIP
+    return res.sendStatus(403);
+    if (!req.user) return res.sendStatus(401);
+    const userData = req.user
+
+    try {
+
+        let reqTreeData = []
+        let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
+        if (!getTree) return res.sendStatus(404);
+        reqTreeData = JSON.parse(getTree.decorations)
+
+        const treeCanvas = createCanvas(360, 360)
+        const ctx = treeCanvas.getContext("2d")
+
+        loadImage(`${APIURL}assets/site/seasonal/xmas/tree.png`).then((image) => {
+            console.log(image)
+            ctx.drawImage(image, 0, 0)
+
+            return res.status(200).send(treeCanvas.toDataURL())
+        })
+
+    } catch (e) {
+        console.log(e)
+        return res.sendStatus(500)
     }
 })
 
@@ -1085,12 +1229,11 @@ app.all('/', (_, res) => {
     res.redirect("https://engine.nefarkitti.dev");
 })
 
-let TESTING = false
+let TESTING = true
 
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
     try {
-        let APIURL = ``
         if (TESTING) {
             APIURL = `http://localhost:5500/`
         } else {
@@ -1104,6 +1247,7 @@ server.listen(3000, async () => {
         icons = await (await fetch(`${APIURL}assets/jsons/profile/icons.json`)).json();
         trophies = await (await fetch(`${APIURL}assets/jsons/profile/trophies.json`)).json();
         seasonal = await (await fetch(`${APIURL}assets/jsons/seasonal/advent_calendar.json`)).json();
+        XMAS_DECO = await (await fetch(`${APIURL}assets/jsons/seasonal/christmas_decor.json`)).json();
     } catch (e) {
         console.log("Couldn't get some URLS!");
         console.error(e)
