@@ -7,6 +7,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci
 
 FROM node:22-alpine
+RUN apk add --no-cache pixman cairo jpeg pango giflib
 WORKDIR /app
 COPY --from=build-node /app/node_modules ./node_modules
 COPY . .
