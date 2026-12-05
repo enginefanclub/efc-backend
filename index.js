@@ -134,7 +134,7 @@ app.use(
             try {
                 JSON.parse(buf);
             } catch (e) {
-                res.statusCode(403).send("no.");
+                res.status(403).send("no.");
                 throw Error('invalid JSON');
             }
         }
