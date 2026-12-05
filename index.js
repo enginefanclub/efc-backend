@@ -1237,7 +1237,7 @@ app.all('/', (_, res) => {
     res.redirect("https://engine.nefarkitti.dev");
 })
 
-let TESTING = true
+let TESTING = false
 
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
