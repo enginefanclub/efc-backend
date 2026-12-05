@@ -938,6 +938,7 @@ function getTreeIdentifier() {
 
     return `${Date.now()}${abc[randint]}`
 }
+let treeapicd = []
 app.get("/xmas/decoration", (req, res) => {
     if (!req.user) return res.sendStatus(401);
     const userData = req.user
@@ -954,6 +955,7 @@ app.post("/xmas/decoration/add/:id", (req, res) => {
     const userData = req.user
     if (!req.params.id) return res.status(400).send(`send a decoration id`);
     if (!XMAS_DECO.includes(req.params.id)) return res.status(400).send("invalid id");
+    if (treeapicd.includes(userData.user_id)) return res.status(429).send(`please wait before doing tree stuff again`);
 
     try {
 
@@ -980,7 +982,15 @@ app.post("/xmas/decoration/add/:id", (req, res) => {
         })
 
         db.prepare('UPDATE xmas_trees SET decorations = ? WHERE author_id = ?').run(JSON.stringify(reqTreeData), userData.user_id);
-
+        treeapicd.push(userData.user_id)
+        setTimeout(() => {
+            try {
+                treeapicd.splice(treeapicd.indexOf(userData.user_id), 1)
+            } catch (error) {
+                console.log(e)
+                console.log(`something went wrong when removing someone off the save cd`)
+            }
+        }, 1000);
         return res.status(200).send(reqTreeData[reqTreeData.length - 1])
     } catch (e) {
         console.log(e)
@@ -992,6 +1002,7 @@ app.post("/xmas/decoration/del/:identifier", (req, res) => {
     if (!req.user) return res.sendStatus(401);
     const userData = req.user
     if (!req.params.identifier) return res.status(400).send(`send a decoration identifier`);
+    if (treeapicd.includes(userData.user_id)) return res.status(429).send(`please wait before doing tree stuff again`);
 
     try {
         let reqTreeData = []
@@ -1011,6 +1022,15 @@ app.post("/xmas/decoration/del/:identifier", (req, res) => {
             console.log(`DELETING `, findDecoration)
             reqTreeData.splice(reqTreeData.indexOf(findDecoration), 1)
             db.prepare('UPDATE xmas_trees SET decorations = ? WHERE author_id = ?').run(JSON.stringify(reqTreeData), userData.user_id);
+            treeapicd.push(userData.user_id)
+            setTimeout(() => {
+                try {
+                    treeapicd.splice(treeapicd.indexOf(userData.user_id), 1)
+                } catch (error) {
+                    console.log(e)
+                    console.log(`something went wrong when removing someone off the save cd`)
+                }
+            }, 500);
             return res.sendStatus(200);
         } else {
             return res.sendStatus(400);
@@ -1021,12 +1041,11 @@ app.post("/xmas/decoration/del/:identifier", (req, res) => {
         return res.sendStatus(500)
     }
 })
-let treeSavingCD = []
 app.post("/xmas/decoration/save", (req, res) => {
     if (!req.user) return res.sendStatus(401);
     const userData = req.user
     if (!req.body.deco) return res.status(400).send(`no deco to work with`)
-    if (treeSavingCD.includes(userData.user_id)) return res.status(429).send(`please wait before saving again`);
+    if (treeapicd.includes(userData.user_id)) return res.status(429).send(`please wait before doing tree stuff again`);
     try {
         let reqTreeData = []
         let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
@@ -1056,10 +1075,10 @@ app.post("/xmas/decoration/save", (req, res) => {
             }
         }
         db.prepare('UPDATE xmas_trees SET decorations = ? WHERE author_id = ?').run(JSON.stringify(reqTreeData), userData.user_id);
-        treeSavingCD.push(userData.user_id)
+        treeapicd.push(userData.user_id)
         setTimeout(() => {
             try {
-                treeSavingCD.splice(treeSavingCD.indexOf(userData.user_id), 1)
+                treeapicd.splice(treeapicd.indexOf(userData.user_id), 1)
             } catch (error) {
                 console.log(e)
                 console.log(`something went wrong when removing someone off the save cd`)
@@ -1237,7 +1256,7 @@ app.all('/', (_, res) => {
     res.redirect("https://engine.nefarkitti.dev");
 })
 
-let TESTING = true
+let TESTING = false
 
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
