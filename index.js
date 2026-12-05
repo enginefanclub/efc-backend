@@ -466,7 +466,7 @@ app.post("/vote", (req, res) => {
         if (!userEligibility(userData)) return res.status(400).send("you are not eligibile to vote");
         if (getPoll.expiry <= Date.now()) return res.status(400).send("cant vote anymore bubster");
         getPoll.votes = JSON.parse(getPoll.votes)
-        console.log(`BEFORE REMOVAL: `, getPoll.votes)
+
         for (let i = 0; i < getPoll.votes.length; i++) {
             const optionVotes = getPoll.votes[i];
             if (optionVotes.includes(userData.user_id)) {
@@ -474,11 +474,12 @@ app.post("/vote", (req, res) => {
                 console.log("removing")
             }
         }
-        console.log(`AFTER REMOVAL:`, getPoll.votes)
-        if (getPoll.votes[req.body.voting]) {
-            getPoll.votes[req.body.voting].push(userData.user_id)
-            db.prepare('UPDATE polls SET votes = ? WHERE id = ?').run(JSON.stringify(getPoll.votes), req.body.pollid);
-        }
+        let numVoting = Number(req.body.voting)
+        if (!Number.isInteger(numVoting) || numVoting < 0 || numVoting >= getPoll.votes.length) return res.status(400).send(`invalid option`);
+        //pp fix
+        getPoll.votes[numVoting].push(userData.user_id)
+        db.prepare('UPDATE polls SET votes = ? WHERE id = ?').run(JSON.stringify(getPoll.votes), req.body.pollid);
+
         return res.sendStatus(200)
     } catch (e) {
         console.log(e)
@@ -1119,6 +1120,10 @@ async function send_tree_sub(param) {
         return false
     }
 }
+
+app.get("/version", (req,res)=>{
+    return res.status(200).send(`05/12/2026`)
+})
 
 
 // verify stuff
