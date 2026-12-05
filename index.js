@@ -702,6 +702,7 @@ app.post("/grant", (req, res) => {
 
 
 app.post("/random", (req, res) => {
+    return res.sendStatus(404);;
     if (!req.user) return res.sendStatus(401);
     if (!Array.isArray(seasonal) || seasonal.length == 0) return res.sendStatus(500);
     let reqUserData = {
@@ -764,6 +765,7 @@ app.post("/random", (req, res) => {
 })
 
 app.post("/buy/:item", (req, res) => {
+    return res.sendStatus(404);
     if (!req.user) return res.sendStatus(401);
 
     const item = req.params.item;
@@ -827,6 +829,7 @@ function checkCooldown(user_id) {
 }
 
 app.post("/doreme", (req, res) => {
+    return res.sendStatus(404);
     if (!req.user) return res.sendStatus(401);
 
     if (Date.now() < HWDATE) return res.status(403).send("TIME!");
@@ -1121,7 +1124,7 @@ async function send_tree_sub(param) {
     }
 }
 
-app.get("/version", (req,res)=>{
+app.get("/version", (req, res) => {
     return res.status(200).send(`05/12/2026`)
 })
 
