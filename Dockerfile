@@ -1,11 +1,13 @@
-FROM node:22-alpine
+FROM node:22-alpine AS build-node
 RUN apk add --no-cache python3 make g++ pkgconf pixman-dev cairo-dev jpeg-dev pango-dev giflib-dev
-
 WORKDIR /app
-
 COPY package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/root/.cache/node-gyp \
+    npm ci
 
+FROM node:22-alpine
+WORKDIR /app
+COPY --from=build-node /app/node_modules ./node_modules
 COPY . .
-
 CMD ["node", "index.js"]
