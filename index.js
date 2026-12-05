@@ -974,6 +974,7 @@ app.post("/xmas/decoration/add/:id", (req, res) => {
                 return res.status(500).send(`error parsing tree JSON`)
             }
         }
+        if (reqTreeData.length >= 64) return res.status(418).send(`cannot have more than 64 decorations, remove some!`); 
 
         reqTreeData.push({
             decoration: req.params.id,
@@ -990,7 +991,7 @@ app.post("/xmas/decoration/add/:id", (req, res) => {
                 console.log(e)
                 console.log(`something went wrong when removing someone off the save cd`)
             }
-        }, 1000);
+        }, 500);
         return res.status(200).send(reqTreeData[reqTreeData.length - 1])
     } catch (e) {
         console.log(e)
