@@ -29,8 +29,19 @@ const matcher = new RegExpMatcher({
 });
 
 const HTTPStatus = {
-    teapot: 418,
+    //2XX
+    ok: 200,
+    created:201,
+    no_content: 204,
+    //4XX
+    bad_request: 400,
+    unauthorised: 401,
+    forbidden: 403,
     notfound: 404,
+    GONE: 410,
+    teapot: 418,
+    //5XX
+    internal_server_error: 500,
 }
 
 /*
@@ -91,7 +102,7 @@ function validateUsername(username) {
 
 function verifyToken(token) {
     return new Promise((resolve, reject) => {
-        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles FROM users WHERE token = ?').get(token);
+        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles, submitted_tree FROM users WHERE token = ?').get(token);
         if (!userData) return reject("Invalid token");
         resolve(userData);
     })
@@ -294,6 +305,7 @@ app.post("/settings/banner", validator.body('banner').notEmpty().isString(), asy
         if (!realBanner.default && !banners.includes(banner)) {
             return res.status(400).send("YOU THINK YOU HAVE THE RIGHT TO USE SUCH GLORY AS THIS!?!?! KNOW YOUR PLACE PEASANT!!!")
         }
+        db.prepare("UPDATE users SET badgeColor = ? WHERE user_id = ?").run(`none`, req.user.user_id)
         db.prepare('UPDATE users SET banner_selected = ? WHERE user_id = ?').run(banner, req.user.user_id);
         res.sendStatus(200);
     } else {
@@ -975,7 +987,7 @@ app.post("/xmas/decoration/add/:id", (req, res) => {
                 return res.status(500).send(`error parsing tree JSON`)
             }
         }
-        if (reqTreeData.length >= 64) return res.status(418).send(`cannot have more than 64 decorations, remove some!`); 
+        if (reqTreeData.length >= 64) return res.status(418).send(`cannot have more than 64 decorations, remove some!`);
 
         reqTreeData.push({
             decoration: req.params.id,
@@ -1053,7 +1065,7 @@ app.post("/xmas/decoration/save", (req, res) => {
         let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
         if (!getTree) return res.sendStatus(404);
         reqTreeData = JSON.parse(getTree.decorations)
-        if (reqTreeData.length >= 64) return res.status(418).send(`cannot save, you have more than 64 decorations, remove some!`); 
+        if (reqTreeData.length >= 64) return res.status(418).send(`cannot save, you have more than 64 decorations, remove some!`);
 
         for (let i = 0; i < req.body.deco.length; i++) {
             const decoration = req.body.deco[i];
@@ -1093,12 +1105,15 @@ app.post("/xmas/decoration/save", (req, res) => {
         return res.status(500).send(`error when saving data`)
     }
 })
+
+// this is probably genuinely the most horrendous code i have ever written and firee stab me 34872 times until there is nothing left
+// in me
 app.post("/xmas/tree/submit", (req, res) => {
     //WIP
-    return res.sendStatus(403);
+    return res.sendStatus(HTTPStatus.forbidden)
     if (!req.user) return res.sendStatus(401);
     const userData = req.user
-
+    if (userData.submitted_tree == 1) return res.status(403).send(`you already submitted a tree you greedy`);
     try {
 
         let reqTreeData = []
@@ -1110,10 +1125,11 @@ app.post("/xmas/tree/submit", (req, res) => {
         const ctx = treeCanvas.getContext("2d")
 
         loadImage(`${APIURL}assets/site/seasonal/xmas/tree.png`).then((image) => {
-            console.log(image)
             ctx.drawImage(image, 0, 0)
 
-            return res.status(200).send(treeCanvas.toDataURL())
+            submit_tree(reqTreeData, res, treeCanvas, ctx, {
+                user: userData,
+            });
         })
 
     } catch (e) {
@@ -1122,7 +1138,43 @@ app.post("/xmas/tree/submit", (req, res) => {
     }
 })
 
-async function send_tree_sub(param) {
+async function submit_tree(treedata, res, canvas, ctx, params) {
+    try {
+        for (let i = 0; i < treedata.length; i++) {
+            const deco = treedata[i]
+            await loadImage(`${APIURL}assets/site/seasonal/xmas/deco/${deco.decoration}.png`).then((image) => {
+                ctx.drawImage(image, deco.position.x, deco.position.y)
+            })
+        }
+        console.log(`all decorations loaded now saving image`)
+
+        let getURL = canvas.toDataURL()
+        send_tree_sub({ user: `**${params.user.username} (ID: ${params.user.user_id})**`, userid: params.user.user_id, dataurl: getURL.split(",")[1] }, res)
+
+        /*fs.readFile(`data/treesub/TESTING-tree${params.user.user_id}.png`, (e) => {
+            console.log(`IMAGE READ: ${e}`)
+            if (e) {
+                console.log(`writing new image`)
+                fs.writeFile(`data/treesub/TESTING-tree${params.user.user_id}.png`, getURL.split(",")[1], { encoding: "base64" }, (err) => {
+                    if (err) {
+                        console.error('Error saving image:', err);
+                        return res.status(500).send(`something went wrong when saivng image`)
+                    } else {
+                        console.log(`submitting tree image`)
+                        send_tree_sub({ user: `${params.user.username} (ID: ${params.user.user_id})`, userid: params.user.user_id, dataurl: getURL}, res)
+                    }
+                })
+            } else {
+                return res.status(HTTPStatus.teapot).send("you have already submitted an image stop being greedy")
+            }
+        })*/
+    } catch (e) {
+        console.error(e)
+        return res.status(500).send(`something went wrong in tree submission`)
+    }
+}
+
+async function send_tree_sub(param, httpres) {
     try {
         const form = new FormData();
         form.append(
@@ -1130,24 +1182,48 @@ async function send_tree_sub(param) {
             JSON.stringify({
                 content: `Submitted by ${param.user}`,
                 username: 'Christmas Tree Submission',
+                thread_name: `${param.user} Tree Submission`
             }),
         );
-        const buffer = fs.readFileSync(`treesub/TESTING-tree${param.userid}.png`);
+        const buffer = Buffer.from(param.dataurl, "base64");
+        //const buffer = fs.readFileSync(`data/treesub/TESTING-tree${param.userid}.png`);
+
         form.append('file', new Blob([buffer], { type: "image/png" }), "save_img.png")
         const res = await fetch(treeSubmissionWebhook, {
             method: 'POST',
             body: form,
         });
+        console.log(`image submitted`)
         console.log(res.status);
-        return true;
+        /*fs.unlink(`data/treesub/TESTING-tree${param.userid}.png`, (e)=>{
+            console.log(e)
+        })*/
+        db.prepare(`UPDATE users SET submitted_tree = 1 WHERE user_id = ?`).run(param.userid)
+        return httpres.status(200).send(`image submitted successfully`)
     } catch (error) {
         console.error(error)
-        return false
+        return httpres.status(500).send(`issue sending tree submission`)
     }
 }
+// end
 
 app.get("/version", (req, res) => {
     return res.status(200).send(`05/12/2026`)
+})
+
+app.get("/user/mail", (req, res) => {
+    if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
+    // for the upcoming mail server
+    return res.sendStatus(HTTPStatus.forbidden)
+})
+
+app.post("/user/:id/mail", (req, res) => {
+    return res.sendStatus(HTTPStatus.internal_server_error);
+    if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
+    const { subject, content } = req.body;
+    if (!subject || !content) return res.sendStatus(400);
+    db.prepare("INSERT INTO mail (user_id,subject,content,timestamp) VALUES (?,?,?,?)").run(req.user.user_id,subject,content,Date.now());
+    return res.sendStatus(200)
 })
 
 
@@ -1197,6 +1273,10 @@ io.on("connection", async (socket) => {
         let ipData = sprites.find(x => x.ip == ip);
         if (ipData) {
             if (userData) {
+                if (ipData.username != userData.username) {
+                    console.log(`fuck you 2`)
+                    return
+                };
                 console.log(`[${ip}] Delete critter`, ipData.id);
                 socket.broadcast.emit('delsprite', ip)
             } else {
@@ -1209,6 +1289,10 @@ io.on("connection", async (socket) => {
         let ipData = sprites.find(x => x.ip == ip);
         if (ipData) {
             if (userData) {
+                if (ipData.username != userData.username) {
+                    console.log(`fuck you 3`)
+                    return
+                };
                 try {
                     if (critters[id].default == true) {
                         db.prepare('UPDATE users SET critter_selected = ? WHERE user_id = ?').run(id, userData.user_id);
@@ -1240,6 +1324,7 @@ io.on("connection", async (socket) => {
                 if (ipData2) {
                     if (!ipData2.connected) {
                         if (userData) {
+                            if (ipData2.username != userData.username) return;
                             db.prepare('UPDATE users SET lastOnline = ? WHERE user_id = ?').run(Date.now(), userData.user_id)
                             console.log(`[${ip}] [Disconnect] Delete critter`, ipData.id);
                             socket.broadcast.emit('delsprite', ip)
@@ -1278,6 +1363,11 @@ server.listen(3000, async () => {
         trophies = await (await fetch(`${APIURL}assets/jsons/profile/trophies.json`)).json();
         seasonal = await (await fetch(`${APIURL}assets/jsons/seasonal/advent_calendar.json`)).json();
         XMAS_DECO = await (await fetch(`${APIURL}assets/jsons/seasonal/christmas_decor.json`)).json();
+        if (TESTING) {
+            console.log(`Running Prod Jsons`)
+        } else {
+            console.log(`Running Live Jsons`)
+        }
     } catch (e) {
         console.log("Couldn't get some URLS!");
         console.error(e)
