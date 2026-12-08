@@ -1065,7 +1065,6 @@ app.post("/xmas/decoration/save", (req, res) => {
         let getTree = db.prepare(`SELECT * FROM xmas_trees WHERE author_id = ?`).get(userData.user_id)
         if (!getTree) return res.sendStatus(404);
         reqTreeData = JSON.parse(getTree.decorations)
-        if (reqTreeData.length >= 64) return res.status(418).send(`cannot save, you have more than 64 decorations, remove some!`);
 
         for (let i = 0; i < req.body.deco.length; i++) {
             const decoration = req.body.deco[i];
@@ -1081,6 +1080,7 @@ app.post("/xmas/decoration/save", (req, res) => {
                 if (findDecoration) {
                     findDecoration.position = decoration.position
                 } else {
+                    if (reqTreeData.length >= 64) return res.status(418).send(`cannot save, you have more than 64 decorations, remove some!`);
                     reqTreeData.push({
                         decoration: decoration.id,
                         identifier: decoration.identifier,
