@@ -1,37 +1,53 @@
-require('dotenv').config()
+import 'dotenv/config'
 
-const { createCanvas, loadImage } = require('canvas')
+import { createCanvas, loadImage } from 'canvas'
 
-const http = require("http")
-const express = require('express')
+import http from "http"
+import express from "express"
 
 const app = express();
 const server = http.createServer(app)
-const { Server } = require("socket.io")
-const crypto = require('crypto')
+import { Server } from "socket.io"
+import crypto from "crypto"
 
-const Database = require('better-sqlite3');
+import Database from "better-sqlite3";
 
-const bcrypt = require('bcrypt')
+import bcrypt from "bcrypt"
 
-const fs = require("fs")
+import fs from "fs"
+import path from "path"
+
+import stringSimilarity from "string-similarity"
 
 let treeSubmissionWebhook = process.env.WEBHOOK
 
-let db = new Database(require("path").resolve("./data/database.sqlite"), {
+let db = new Database(path.resolve("./data/database.sqlite"), {
     verbose: console.log
 });
 
-const { RegExpMatcher, TextCensor, englishDataset, englishRecommendedTransformers } = require('obscenity');
+import profanity, { AllProfanity, brazilianBadWords, englishBadWords, frenchBadWords, germanBadWords, spanishBadWords } from "allprofanity";
+profanity.loadLanguage("brazilian")
+profanity.loadLanguage("french")
+profanity.loadLanguage("german")
+profanity.loadLanguage("spanish")
+
+import {
+    RegExpMatcher, TextCensor, englishDataset, englishRecommendedTransformers,
+    resolveConfusablesTransformer, resolveLeetSpeakTransformer, skipNonAlphabeticTransformer, collapseDuplicatesTransformer,
+    assignIncrementingIds
+} from 'obscenity';
+
+const otransformer = resolveLeetSpeakTransformer();
 const matcher = new RegExpMatcher({
     ...englishDataset.build(),
     ...englishRecommendedTransformers,
+    blacklistMatcherTransformers: [otransformer]
 });
 
 const HTTPStatus = {
     //2XX
     ok: 200,
-    created:201,
+    created: 201,
     no_content: 204,
     //4XX
     bad_request: 400,
@@ -73,11 +89,12 @@ let trophies = {};
 let banners = {};
 let seasonal = [];
 let XMAS_DECO = []
+let items = {}
 
 let APIURL = ``
 
-const validator = require('express-validator');
-const { json } = require("body-parser");
+import validator from "express-validator";
+import { json } from "body-parser";
 
 let sprites = []
 let announcements = []
@@ -95,7 +112,7 @@ function validateUsername(username) {
     if (username.length < USERNAME_LENGTH_MIN) return "Please enter in a username that is longer than 2 characters!";
     if (username.length > USERNAME_LENGTH_MAX) return "Please enter in a username that is less than than 20 characters!";
     if (!/^[a-zA-Z0-9_]+$/.test(username)) return "Usernames cannot contain any special characters! They can only contain letters, numbers, and an underscore.";
-    if (matcher.hasMatch(username.trim())) return "Profanity is not allowed in usernames!";
+    if (profanityCheckv2(username)) return "Profanity is not allowed in usernames!";
     if (["login", "register"].includes(username.toLowerCase().trim())) return "illegal";
     return null;
 }
@@ -107,6 +124,100 @@ function verifyToken(token) {
         resolve(userData);
     })
 }
+
+let leetDict = {
+
+}
+
+let Alphabet = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+let AlphabeticisedProfanity = {}
+
+Alphabet.forEach(letter => {
+    AlphabeticisedProfanity[letter] = []
+})
+
+function addToAlphabeticisedProfanity(word) {
+    if (word.toLowerCase().charAt(0) in AlphabeticisedProfanity) {
+        if (AlphabeticisedProfanity[word.toLowerCase().charAt(0)].includes(word.toLowerCase())) return;
+        AlphabeticisedProfanity[word.toLowerCase().charAt(0)].push(word.toLowerCase())
+    } else {
+        AlphabeticisedProfanity[word.toLowerCase().charAt(0)] = [word.toLowerCase()]
+    }
+}
+
+brazilianBadWords.forEach(word => {
+    addToAlphabeticisedProfanity(word)
+})
+englishBadWords.forEach(word => {
+    addToAlphabeticisedProfanity(word)
+})
+frenchBadWords.forEach(word => {
+    addToAlphabeticisedProfanity(word)
+})
+germanBadWords.forEach(word => {
+    addToAlphabeticisedProfanity(word)
+})
+spanishBadWords.forEach(word => {
+    addToAlphabeticisedProfanity(word)
+})
+
+fs.readFile("profanity_en-us.csv", "utf-8", (err, data) => {
+    let split = data.split(/\r?\n|\r|\n/g);
+    profanity.loadCustomDictionary("import", split)
+    split.forEach(word => {
+        addToAlphabeticisedProfanity(word)
+    })
+})
+
+const similarityTripThreshold = 0.86
+function profanityCheckv2(string) {
+
+    let trimmed = string.trim().replace(/[^a-zA-Z1-9]/g, "").toLowerCase()
+    let useLastResort = true
+
+    // allprofanity pass
+    let allcheck = profanity.detect(string)
+    let allcheckTrim = profanity.detect(trimmed)
+    if (allcheck.hasProfanity || allcheckTrim.hasProfanity) return "Allprofanity";
+
+    // obscenity pass
+    let obscenitycheck = matcher.hasMatch(string)
+    let obscenitycheckTrim = matcher.hasMatch(trimmed)
+    if (obscenitycheck || obscenitycheckTrim) return "Obscenity";
+
+    if (!useLastResort) return;
+
+    // last resort pass
+    let resort_trip = false
+    let breakI = false
+    for (let i = 0; i < trimmed.length; i++) {
+        if (breakI) break;
+        const chr = trimmed[i];
+        let getAlphabeticised = AlphabeticisedProfanity[chr]
+        let building = chr
+        let breakJ = false
+        for (let j = i + 1; j < trimmed.length; j++) {
+            if (breakJ) break;
+            if (j > trimmed.length - 1) return;
+            const lookahead = trimmed[j];
+            building = `${building}${lookahead}`
+            if (getAlphabeticised.length >= 1) {
+                let getBest = stringSimilarity.findBestMatch(building, getAlphabeticised)
+                if (getBest.bestMatch.rating >= similarityTripThreshold) {
+                    resort_trip = true
+                    breakJ = true
+                    breakI = true
+                    break;
+                }
+            }
+
+        }
+
+    }
+    if (resort_trip) return "Last Resort";
+    return false;
+}
+
 
 let threshold = 2628000000 // 1 month
 function userEligibility(userData) {
@@ -131,7 +242,8 @@ function clamp(value, min, max) {
 }
 
 app.set('trust proxy', 1);
-app.use(require('cors')({
+import cors from "cors"
+app.use(cors({
     origin: true
 }))
 app.use(express.urlencoded({
@@ -289,6 +401,7 @@ app.post("/settings/colour", validator.body('colour').notEmpty().isString(), asy
     const hexColor = /^#[A-Fa-f0-9]{6}$/;
     if (!hexColor.test(colour) && value != "#0") return res.status(400).send("BAD COLOUR!");
     db.prepare('UPDATE users SET badgeColor = ? WHERE user_id = ?').run(colour, req.user.user_id);
+    db.prepare('UPDATE users SET banner_selected = ? WHERE user_id = ?').run(``, req.user.user_id);
     res.sendStatus(200);
 })
 app.post("/settings/banner", validator.body('banner').notEmpty().isString(), async (req, res) => {
@@ -305,7 +418,7 @@ app.post("/settings/banner", validator.body('banner').notEmpty().isString(), asy
         if (!realBanner.default && !banners.includes(banner)) {
             return res.status(400).send("YOU THINK YOU HAVE THE RIGHT TO USE SUCH GLORY AS THIS!?!?! KNOW YOUR PLACE PEASANT!!!")
         }
-        db.prepare("UPDATE users SET badgeColor = ? WHERE user_id = ?").run(`none`, req.user.user_id)
+        db.prepare("UPDATE users SET badgeColor = ? WHERE user_id = ?").run(``, req.user.user_id)
         db.prepare('UPDATE users SET banner_selected = ? WHERE user_id = ?').run(banner, req.user.user_id);
         res.sendStatus(200);
     } else {
@@ -1208,22 +1321,100 @@ async function send_tree_sub(param, httpres) {
 // end
 
 app.get("/version", (req, res) => {
-    return res.status(200).send(`05/12/2026`)
+    return res.status(200).send(`09/12/2026`)
 })
 
 app.get("/user/mail", (req, res) => {
+    return res.sendStatus(204)
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
-    // for the upcoming mail server
-    return res.sendStatus(HTTPStatus.forbidden)
+    const userData = req.user
+
+    let findMail = db.prepare(`SELECT * FROM mail WHERE recipient_id = ?`).all(userData.user_id)
+    if (!findMail) return res.sendStatus(HTTPStatus.notfound);
+
+    return res.json(findMail)
+
 })
 
-app.post("/user/:id/mail", (req, res) => {
-    return res.sendStatus(HTTPStatus.internal_server_error);
+function checkValidJSONKey(json, key) {
+    if (key in json) {
+        return true;
+    } else {
+        return false;
+    }
+}
+
+app.post("/user/mail/send", (req, res) => {
+    return res.sendStatus(HTTPStatus.forbidden)
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
-    const { subject, content } = req.body;
-    if (!subject || !content) return res.sendStatus(400);
-    db.prepare("INSERT INTO mail (user_id,subject,content,timestamp) VALUES (?,?,?,?)").run(req.user.user_id,subject,content,Date.now());
-    return res.sendStatus(200)
+    if (!isAuthorised(req.user)) return res.sendStatus(HTTPStatus.unauthorised);
+    if (!isAuthorised(req.user) == adminTier.ADMIN) return res.sendStatus(HTTPStatus.unauthorised);
+    if (isNaN(req.body.recipient)) return res.sendStatus(HTTPStatus.bad_request);
+
+    const senderData = req.user
+
+    let recipientData = db.prepare("SELECT user_id FROM users WHERE user_id = ?").get(req.body.recipient)
+    if (!recipientData) return res.sendStatus(HTTPStatus.bad_request);
+
+    try {
+        let itemPass = true
+        if (req.body.items.length >= 1) {
+            for (let i = 0; i < req.body.items.length; i++) {
+                const item = req.body.items[i];
+                let checkingJSON
+                switch (item.type) {
+                    case "icon":
+                        checkingJSON = icons
+                        break;
+                    case "critter":
+                        checkingJSON = critters
+                        break;
+                    case "banner":
+                        checkingJSON = banners
+                        break;
+                    case "item":
+                        checkingJSON = items
+                    default:
+                        break;
+                }
+                if (!checkValidJSONKey(checkingJSON, item.id)) {
+                    itemPass = false
+                    break;
+                }
+            }
+        }
+
+        if (!itemPass) return res.status(HTTPStatus.bad_request).send(`failed pass`)
+
+        db.prepare('INSERT INTO mail (author_id, recipient_id, message_title, message_content, message_items, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(senderData.username, req.body.recipient, req.body.title, req.body.content, JSON.stringify(req.body.items), Date.now());
+
+        return res.sendStatus(200)
+
+    } catch (e) {
+        console.error(e)
+        return res.sendStatus(HTTPStatus.internal_server_error)
+    }
+})
+app.post("/user/mail/read", (req, res) => {
+    return res.sendStatus(HTTPStatus.forbidden)
+    if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
+    const userData = req.user
+    try {
+        console.log(`hi`)
+        db.prepare(`UPDATE mail SET read = 1 WHERE recipient_id = ?`).run(userData.user_id)
+        return res.sendStatus(200)
+    } catch (e) {
+        console.error(e)
+        return res.sendStatus(HTTPStatus.internal_server_error)
+    }
+})
+
+app.post("/user/item/:id", (req, res) => {
+    if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
+    const userData = req.user
+    return res.sendStatus(HTTPStatus.forbidden);
+    if (!req.params.id) return res.sendStatus(HTTPStatus.bad_request);
 })
 
 
@@ -1363,11 +1554,34 @@ server.listen(3000, async () => {
         trophies = await (await fetch(`${APIURL}assets/jsons/profile/trophies.json`)).json();
         seasonal = await (await fetch(`${APIURL}assets/jsons/seasonal/advent_calendar.json`)).json();
         XMAS_DECO = await (await fetch(`${APIURL}assets/jsons/seasonal/christmas_decor.json`)).json();
+        items = await (await fetch(`${APIURL}assets/jsons/items.json`)).json();
         if (TESTING) {
-            console.log(`Running Prod Jsons`)
+            console.log(`Running Test Jsons`)
         } else {
             console.log(`Running Live Jsons`)
         }
+
+        /*let test = [
+        ]
+
+
+        console.log(`--- PROFANITY TEST ---`)
+        let fails = 0
+        let passes = 0
+        for (let i = 0; i < test.length; i++) {
+            const element = test[i];
+            let checkUsername = profanityCheckv2(element);
+            if (checkUsername) {
+                console.log(`${element}: ✘ / ${checkUsername}`)
+                fails++
+            } else {
+                console.log(`${element}: ✓`)
+                passes++
+            }
+        }
+        console.log(`// ${test.length} tests (${passes} passed / ${fails} failed)`)
+        console.log(`--- PROFANITY TEST ---`)*/
+
     } catch (e) {
         console.log("Couldn't get some URLS!");
         console.error(e)
