@@ -111,7 +111,7 @@ const io = new Server(server, {
 function validateUsername(username) {
     if (username.length < USERNAME_LENGTH_MIN) return "Please enter in a username that is longer than 2 characters!";
     if (username.length > USERNAME_LENGTH_MAX) return "Please enter in a username that is less than than 20 characters!";
-    if (!/^[a-zA-Z0-9_]+$/.test(username)) return "Usernames cannot contain any special characters! They can only contain letters, numbers, and an underscore.";
+    if (!/^[a-zA-Z0-9]+$/.test(username)) return "Usernames cannot contain any special characters! They can only contain letters and numbers.";
     if (profanityCheckv2(username)) return "Profanity is not allowed in usernames!";
     if (["login", "register"].includes(username.toLowerCase().trim())) return "illegal";
     return null;
@@ -119,7 +119,7 @@ function validateUsername(username) {
 
 function verifyToken(token) {
     return new Promise((resolve, reject) => {
-        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles, submitted_tree FROM users WHERE token = ?').get(token);
+        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles, submitted_tree, items FROM users WHERE token = ?').get(token);
         if (!userData) return reject("Invalid token");
         resolve(userData);
     })
@@ -399,7 +399,7 @@ app.post("/settings/colour", validator.body('colour').notEmpty().isString(), asy
     const { colour } = req.body;
 
     const hexColor = /^#[A-Fa-f0-9]{6}$/;
-    if (!hexColor.test(colour) && value != "#0") return res.status(400).send("BAD COLOUR!");
+    if (!hexColor.test(colour) && colour != "IMAGE") return res.status(400).send("BAD COLOUR!");
     db.prepare('UPDATE users SET badgeColor = ? WHERE user_id = ?').run(colour, req.user.user_id);
     db.prepare('UPDATE users SET banner_selected = ? WHERE user_id = ?').run(``, req.user.user_id);
     res.sendStatus(200);
@@ -1321,18 +1321,20 @@ async function send_tree_sub(param, httpres) {
 // end
 
 app.get("/version", (req, res) => {
-    return res.status(200).send(`09/12/2026`)
+    return res.status(200).send(`11/12/2026`)
 })
 
 app.get("/user/mail", (req, res) => {
-    return res.sendStatus(204)
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
     const userData = req.user
 
-    let findMail = db.prepare(`SELECT * FROM mail WHERE recipient_id = ?`).all(userData.user_id)
+    let findMail = db.prepare(`SELECT * FROM mail WHERE recipient_id = ? OR recipient_id = -1`).all(userData.user_id)
     if (!findMail) return res.sendStatus(HTTPStatus.notfound);
 
-    return res.json(findMail)
+    return res.json({
+        user: userData.user_id,
+        mail: findMail
+    })
 
 })
 
@@ -1345,7 +1347,6 @@ function checkValidJSONKey(json, key) {
 }
 
 app.post("/user/mail/send", (req, res) => {
-    return res.sendStatus(HTTPStatus.forbidden)
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
     if (!isAuthorised(req.user)) return res.sendStatus(HTTPStatus.unauthorised);
     if (!isAuthorised(req.user) == adminTier.ADMIN) return res.sendStatus(HTTPStatus.unauthorised);
@@ -1396,13 +1397,100 @@ app.post("/user/mail/send", (req, res) => {
         return res.sendStatus(HTTPStatus.internal_server_error)
     }
 })
+function getUserDataInventory(userData) {
+    let userInventory = {
+        icons: JSON.parse(userData.exclusive_icons),
+        critters: JSON.parse(userData.critters),
+        banners: JSON.parse(userData.banners),
+        items: JSON.parse(userData.items),
+        candy: userData.candies,
+        baubles: userData.baubles
+    }
+    return userInventory;
+}
 app.post("/user/mail/read", (req, res) => {
-    return res.sendStatus(HTTPStatus.forbidden)
+    // -1 for mail received for everyone
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
     const userData = req.user
+    let userInventory = {
+        icons: JSON.parse(userData.exclusive_icons),
+        critters: JSON.parse(userData.critters),
+        banners: JSON.parse(userData.banners),
+        items: JSON.parse(userData.items),
+        candy: userData.candies,
+        baubles: userData.baubles
+    }
+    let getRead
+    let changedInventory = false
     try {
-        console.log(`hi`)
-        db.prepare(`UPDATE mail SET read = 1 WHERE recipient_id = ?`).run(userData.user_id)
+
+        let getMail = db.prepare("SELECT * FROM mail WHERE recipient_id = ? OR recipient_id = -1").all(userData.user_id)
+        if (!getMail) return res.status(204).send(`no mail to read`); // no mail to read
+
+        for (let i = 0; i < getMail.length; i++) {
+            const mail = getMail[i];
+            let parseRead = JSON.parse(mail.read)
+            getRead = parseRead
+            if (!parseRead.includes(userData.user_id)) {
+                let receiving = JSON.parse(mail.message_items)
+
+                function checkInventory(array, id) {
+                    if (array.includes(id)) return true;
+                    return false;
+                }
+
+                receiving.forEach(item => {
+                    switch (item.type) {
+                        case 'item':
+                            let iterations = 1
+                            if ("count" in item) {
+                                iterations = item.count
+                            }
+                            for (let i = 0; i < iterations; i++) {
+                                userInventory.items.push(item.id)
+                            }
+                            changedInventory = true
+                            break;
+                        case 'icon':
+                            if (checkInventory(userInventory.icons, item.id.split("/")[1])) return;
+                            userInventory.icons.push(item.id.split("/")[1])
+                            changedInventory = true
+                            break;
+                        case 'critter':
+                            if (checkInventory(userInventory.critters, item.id)) return;
+                            userInventory.critters.push(item.id)
+                            changedInventory = true
+                            break;
+                        case 'banner':
+                            if (checkInventory(userInventory.banners, item.id.split("/")[1])) return;
+                            userInventory.banners.push(item.id.split("/")[1])
+                            changedInventory = true
+                            break;
+                        case 'currency':
+                            if (item.id == "baubles") {
+                                userInventory.baubles += item.count
+                            }
+                            if (item.id == "candies") {
+                                userInventory.candy += item.count
+                            }
+                            changedInventory = true
+                            break;
+                        default:
+                            break;
+                    }
+                })
+                parseRead.push(userData.user_id)
+                db.prepare("UPDATE mail SET read = ? WHERE message_id = ?").run(JSON.stringify(parseRead), mail.message_id)
+            }
+        }
+
+        console.log(`finally doing db updates`)
+        if (changedInventory) {
+            db.prepare("UPDATE users SET exclusive_icons = ?, critters = ?, banners = ?, items = ?, candies = ?, baubles = ? WHERE user_id = ?")
+                .run(JSON.stringify(userInventory.icons), JSON.stringify(userInventory.critters), JSON.stringify(userInventory.banners), JSON.stringify(userInventory.items), userInventory.candy, userInventory.baubles,
+                    userData.user_id);
+        }
+
         return res.sendStatus(200)
     } catch (e) {
         console.error(e)
@@ -1413,8 +1501,83 @@ app.post("/user/mail/read", (req, res) => {
 app.post("/user/item/:id", (req, res) => {
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
     const userData = req.user
-    return res.sendStatus(HTTPStatus.forbidden);
     if (!req.params.id) return res.sendStatus(HTTPStatus.bad_request);
+    if (!(req.params.id in items)) return res.sendStatus(HTTPStatus.bad_request);
+
+    try {
+        let userItems = JSON.parse(req.user.items)
+        if (!userItems.includes(req.params.id)) return res.sendStatus(HTTPStatus.unauthorised);
+
+        let getInv = getUserDataInventory(userData)
+
+        let success = false
+        let sending = ``
+        switch (req.params.id) { // tell me there's a better way of doing something like this because jesus christ man adding any more items will force me to callapse EVERYTHING!
+            // also a nightmare to inspect later but idk maybe like put it in a different js file? is that something possible??? importing?????????
+            case "xmascalendarvoucher":
+                let getCurrentDate = new Date(Date.now())
+                if (getCurrentDate.getUTCMonth() + 1 == 12 && getCurrentDate.getUTCDate() <= 25) {
+                    let found
+                    for (let i = 0; i < seasonal.length; i++) {
+                        const advent = seasonal[i];
+                        let getSeasonalReward = advent[0]
+                        let checkingInventory
+                        switch (getSeasonalReward.type) {
+                            case "icon":
+                                checkingInventory = getInv.icons
+                                break;
+                            case "critter":
+                                checkingInventory = getInv.critters
+                                break;
+                            case "banner":
+                                checkingInventory = getInv.banners
+                                break;
+                            default:
+                                return res.sendStatus(HTTPStatus.bad_request)
+                                break;
+                        }
+                        if (!checkingInventory.includes(getSeasonalReward.id) && i + 1 < getCurrentDate.getUTCDate()) {
+                            found = advent
+                            break;
+                        }
+                    }
+                    if (found) {
+                        let getReward = found[0]
+                        let getBaubles = found[1]
+                        getInv.baubles += getBaubles
+                        switch (getReward.type) {
+                            case "icon":
+                                getInv.icons.push(getReward.id)
+                                break;
+                            case "critter":
+                                getInv.critters.push(getReward.id)
+                                break;
+                            case "banner":
+                                getInv.banners.push(getReward.id)
+                                break;
+                            default:
+                                break;
+                        }
+                        getInv.items.splice(getInv.items.indexOf("xmascalendarvoucher"), 1)
+
+                        db.prepare("UPDATE users SET exclusive_icons = ?, critters = ?, banners = ?, baubles = ?, items = ? WHERE user_id = ?")
+                            .run(JSON.stringify(getInv.icons), JSON.stringify(getInv.critters), JSON.stringify(getInv.banners), getInv.baubles, JSON.stringify(getInv.items),
+                                userData.user_id);
+
+                        return res.sendStatus(200)
+                    } else {
+                        return res.status(204).send(`No reward to give. Item not removed.`)
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+        return res.sendStatus(500)
+    } catch (e) {
+        console.error(e)
+        return res.sendStatus(500)
+    }
 })
 
 
@@ -1485,14 +1648,16 @@ io.on("connection", async (socket) => {
                     return
                 };
                 try {
-                    if (critters[id].default == true) {
+                    // probably check if the +alt they're setting actually exists later but im tired
+                    let splitID = id.split("+")
+                    if (critters[splitID[0]].default == true) {
                         db.prepare('UPDATE users SET critter_selected = ? WHERE user_id = ?').run(id, userData.user_id);
                         console.log(`[${ip}] Change sprite from ${ipData.id} to ${id}`);
                         socket.broadcast.emit('changesprite', ip, id, ipData.id, userData.username)
                         ipData.id = id;
                     } else {
                         let usercritters = JSON.parse(userData.critters);
-                        if (usercritters.includes(id)) {
+                        if (usercritters.includes(splitID[0])) {
                             db.prepare('UPDATE users SET critter_selected = ? WHERE user_id = ?').run(id, userData.user_id);
                             console.log(`[${ip}] Change sprite from ${ipData.id} to ${id}`);
                             socket.broadcast.emit('changesprite', ip, id, ipData.id, userData.username)
