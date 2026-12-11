@@ -1349,7 +1349,7 @@ function checkValidJSONKey(json, key) {
 app.post("/user/mail/send", (req, res) => {
     if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
     if (!isAuthorised(req.user)) return res.sendStatus(HTTPStatus.unauthorised);
-    if (!isAuthorised(req.user) == adminTier.ADMIN) return res.sendStatus(HTTPStatus.unauthorised);
+    if (isAuthorised(req.user) != adminTier.ADMIN) return res.sendStatus(HTTPStatus.unauthorised);
     if (isNaN(req.body.recipient)) return res.sendStatus(HTTPStatus.bad_request);
 
     const senderData = req.user
@@ -1362,6 +1362,12 @@ app.post("/user/mail/send", (req, res) => {
         if (req.body.items.length >= 1) {
             for (let i = 0; i < req.body.items.length; i++) {
                 const item = req.body.items[i];
+                // reluctantly thanking nova
+                if ("count" in item) {
+                    const n = Number(item.count);
+                    if (!Number.isInteger(n) || n < 1 || n > 99) return res.status(HTTPStatus.bad_request).send(`send a valid count numpty`);
+                    item.count = n;
+                }
                 let checkingJSON
                 switch (item.type) {
                     case "icon":
