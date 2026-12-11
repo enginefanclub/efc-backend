@@ -1354,8 +1354,10 @@ app.post("/user/mail/send", (req, res) => {
 
     const senderData = req.user
 
-    let recipientData = db.prepare("SELECT user_id FROM users WHERE user_id = ?").get(req.body.recipient)
-    if (!recipientData) return res.sendStatus(HTTPStatus.bad_request);
+    if (req.body.recipient != -1) { // only check for valid user if not -1
+        let recipientData = db.prepare("SELECT user_id FROM users WHERE user_id = ?").get(req.body.recipient)
+        if (!recipientData) return res.sendStatus(HTTPStatus.bad_request);
+    }
 
     try {
         let itemPass = true
