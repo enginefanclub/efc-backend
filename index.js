@@ -1367,7 +1367,7 @@ app.post("/user/mail/send", (req, res) => {
                 // reluctantly thanking nova
                 if ("count" in item) {
                     const n = Number(item.count);
-                    if (!Number.isInteger(n) || n < 1 || n > 99) return res.status(HTTPStatus.bad_request).send(`send a valid count numpty`);
+                    if (!Number.isInteger(n) || n < -9999 || n > 9999) return res.status(HTTPStatus.bad_request).send(`send a valid count numpty`);
                     item.count = n;
                 }
                 let checkingJSON
@@ -1386,7 +1386,7 @@ app.post("/user/mail/send", (req, res) => {
                     default:
                         break;
                 }
-                if (!checkValidJSONKey(checkingJSON, item.id)) {
+                if (!checkValidJSONKey(checkingJSON, item.id) && item.type != "currency") {
                     itemPass = false
                     break;
                 }
