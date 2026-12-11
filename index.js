@@ -1386,9 +1386,11 @@ app.post("/user/mail/send", (req, res) => {
                     default:
                         break;
                 }
-                if (!checkValidJSONKey(checkingJSON, item.id) && item.type != "currency") {
-                    itemPass = false
-                    break;
+                if (item.type != "currency") {
+                    if (!checkValidJSONKey(checkingJSON, item.id)) {
+                        itemPass = false
+                        break;
+                    }
                 }
             }
         }
