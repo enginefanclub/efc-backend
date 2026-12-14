@@ -119,7 +119,7 @@ function validateUsername(username) {
 
 function verifyToken(token) {
     return new Promise((resolve, reject) => {
-        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles, submitted_tree, items FROM users WHERE token = ?').get(token);
+        const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critters, critter_selected, exclusive_icons, banner_selected, banners, candies, baubles, submitted_tree, items, buttonnum FROM users WHERE token = ?').get(token);
         if (!userData) return reject("Invalid token");
         resolve(userData);
     })
@@ -432,7 +432,7 @@ app.get("/myself", (req, res) => {
 })
 
 app.get("/users/:username", (req, res) => {
-    const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected, candies, baubles, banner_selected FROM users WHERE username = ?').get(req.params.username);
+    const userData = db.prepare('SELECT user_id, username, joined, lastOnline, icon, badges, badgeColor, trophies, critter_selected, candies, baubles, banner_selected, buttonnum FROM users WHERE username = ?').get(req.params.username);
     if (!userData) return res.sendStatus(404);
     return res.json(userData)
 })
@@ -1590,6 +1590,45 @@ app.post("/user/item/:id", (req, res) => {
     }
 })
 
+//buytton
+app.get("/button", (req, res) => {
+    if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
+    const userData = req.user
+
+    try {
+
+        let getNum = db.prepare("SELECT buttonnum FROM users WHERE user_id = ?").get(userData.user_id)
+
+        return res.json({ number: getNum })
+
+    } catch (e) {
+        console.error(e)
+        return res.sendStatus(HTTPStatus.internal_server_error)
+    }
+})
+app.post("/button/click", (req, res) => {
+    if (!req.user) return res.sendStatus(HTTPStatus.unauthorised);
+    const userData = req.user
+    try {
+
+        let getNum = db.prepare("SELECT buttonnum FROM users WHERE user_id = ?").get(userData.user_id)
+
+        let newNumber = getNum.buttonnum + 1
+
+        if ( Math.random() * 1000 <= getNum.buttonnum) {
+            newNumber = 0
+        }
+
+        db.prepare("UPDATE users SET buttonnum = ? WHERE user_id = ?").run(newNumber, userData.user_id)
+
+        return res.json({new: newNumber})
+
+    } catch (e) {
+        console.error(e)
+        return res.sendStatus(HTTPStatus.internal_server_error)
+    }
+})
+
 
 // verify stuff
 
@@ -1710,7 +1749,7 @@ app.all('/', (_, res) => {
     res.redirect("https://engine.nefarkitti.dev");
 })
 
-let TESTING = false
+let TESTING = true
 
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
