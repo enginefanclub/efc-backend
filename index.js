@@ -1598,8 +1598,9 @@ app.get("/button", (req, res) => {
     try {
 
         let getNum = db.prepare("SELECT buttonnum FROM users WHERE user_id = ?").get(userData.user_id)
+        let getLB = db.prepare("SELECT user_id, username, buttonnum FROM users ORDER BY buttonnum DESC LIMIT 10").all()
 
-        return res.json({ number: getNum })
+        return res.json({ number: getNum, leaderboard: getLB })
 
     } catch (e) {
         console.error(e)
