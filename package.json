@@ -3,7 +3,7 @@
   "dependencies": {
     "allprofanity": "^2.4.0",
     "bcrypt": "^6.0.0",
-    "better-sqlite3": "^9.4.5",
+    "better-sqlite3": "^13.2.0",
     "body-parser": "^2.3.0",
     "canvas": "^3.2.3",
     "cors": "^2.8.6",
