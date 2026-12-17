@@ -1222,8 +1222,7 @@ app.post("/xmas/decoration/save", (req, res) => {
 // this is probably genuinely the most horrendous code i have ever written and firee stab me 34872 times until there is nothing left
 // in me
 app.post("/xmas/tree/submit", (req, res) => {
-    //WIP
-    return res.sendStatus(HTTPStatus.forbidden)
+    // fuck it firee already reviewed it
     if (!req.user) return res.sendStatus(401);
     const userData = req.user
     if (userData.submitted_tree == 1) return res.status(403).send(`you already submitted a tree you greedy`);
@@ -1262,7 +1261,7 @@ async function submit_tree(treedata, res, canvas, ctx, params) {
         console.log(`all decorations loaded now saving image`)
 
         let getURL = canvas.toDataURL()
-        send_tree_sub({ user: `**${params.user.username} (ID: ${params.user.user_id})**`, userid: params.user.user_id, dataurl: getURL.split(",")[1] }, res)
+        send_tree_sub({ user: `${params.user.username} (ID: ${params.user.user_id})`, userid: params.user.user_id, dataurl: getURL.split(",")[1] }, res)
 
         /*fs.readFile(`data/treesub/TESTING-tree${params.user.user_id}.png`, (e) => {
             console.log(`IMAGE READ: ${e}`)
@@ -1578,6 +1577,10 @@ app.post("/user/item/:id", (req, res) => {
                     } else {
                         return res.status(204).send(`No reward to give. Item not removed.`)
                     }
+                } else {
+                    getInv.baubles += 15
+                    db.prepare("UPDATE users SET baubles = ? WHERE user_id = ?").run(getInv.baubles, userData.user_id)
+                    return res.sendStatus(200)
                 }
                 break;
             default:
@@ -1750,7 +1753,7 @@ app.all('/', (_, res) => {
     res.redirect("https://engine.nefarkitti.dev");
 })
 
-let TESTING = false
+let TESTING = true
 
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
