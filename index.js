@@ -1758,7 +1758,7 @@ let TESTING = false
 server.listen(3000, async () => {
     console.log("Listening on port 3000!");
     try {
-        if (TESTING) {
+        if (process.env.TESTING == 1) {
             APIURL = `http://localhost:5500/`
         } else {
             APIURL = `https://efc.nefarkitti.dev/`
